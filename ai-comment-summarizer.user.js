@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI 评论总结助手
 // @namespace    http://tampermonkey.net/
-// @version      1.9.0
+// @version      1.9.1
 // @description  自动抓取当前页面的评论并使用 AI 进行总结（Markdown + 主题摘要 + AI 独立洞察）
 // @author       Kerinlin
 // @match        *://*.youtube.com/*
@@ -194,7 +194,7 @@
   // 分区：FAB 按钮 / panel 容器 / 头部+话题+正文 / 骨架屏+加载态 /
   //       操作行按钮 / 对抗性审视 insight 块 / 正文 markdown 排版 /
   //       设置面板 / 模型下拉 / 复制方式弹窗
-  GM_addStyle(`
+  const STYLE_TEXT = `
 #ai-fab{position:fixed;bottom:24px;right:24px;z-index:999999;width:52px;height:52px;border-radius:50%;background:#1B365D;color:#faf5ea;border:1px solid #14263f;cursor:pointer;box-shadow:0 2px 8px rgba(27,54,93,.22);font-size:22px;display:flex;align-items:center;justify-content:center;transition:transform .2s,box-shadow .2s;font-family:Georgia,"Songti SC","STSong",serif}
 #ai-fab:hover{transform:scale(1.06);box-shadow:0 4px 14px rgba(27,54,93,.32)}
 #ai-fab:disabled{opacity:.5;cursor:wait}
@@ -295,7 +295,8 @@
 #ai-copy-modal .ai-cm-image:hover{background:#f0e9d8}
 #ai-copy-modal .ai-cm-x{position:absolute;top:8px;right:10px;width:24px;height:24px;border:none;background:transparent;color:#8a7f70;font-size:16px;cursor:pointer;line-height:1;display:flex;align-items:center;justify-content:center;border-radius:3px}
 #ai-copy-modal .ai-cm-x:hover{background:#f0e9d8;color:#1B365D}
-`);
+`;
+  GM_addStyle(STYLE_TEXT);
 
   // === 平台爬虫集合 ===
   // 每个方法同步抓取当前 DOM 上的评论，返回统一结构 { author, text, likes }。
@@ -1364,55 +1365,43 @@
   }
 
   // === panel 截图为 PNG ===
-  // 流程：备份原 inline 样式 → mask 全屏遮挡（用户看不到变形）→ 临时把 panel 移到 (0,0) 并撑开 max-height
-  //       → 隐藏顶栏按钮和操作行 → 等两帧 → html2canvas → canvas.toBlob
-  //       → 优先写剪贴板，不支持/失败则降级为下载 PNG
-  //       → finally 恢复所有 inline 样式 + 移除 mask
+  // 流程：在离屏 iframe 中构建仅含 panel 副本的极简文档 → html2canvas 渲染该副本
+  //       → canvas.toBlob → 优先写剪贴板，不支持/失败则降级为下载 PNG
   // 关键决策（用注释保留 WHY）：
-  //   - 用 mask 而非 clone：html2canvas 渲染时 visibility:hidden/opacity:0 会被当作"不绘制"，
-  //     clone + 任何隐藏手段都会输出空图；只能用真实可见元素 + 遮罩遮挡
-  //   - 不传 windowWidth/windowHeight：会让 html2canvas 内部 iframe 宽度 = panel 宽度，
-  //     panel CSS max-width:calc(100vw-40px) 在小 iframe 内被压缩，canvas 右侧出现空白
-  //   - 必须把 panel 移到 left:0：html2canvas 按元素 boundingRect.left 渲染到 canvas，
-  //     原 panel right:24px 会让 canvas 左侧出现等宽空白
+  //   - 不直接截主文档里的 panel：html2canvas 会 clone 整个 ownerDocument，
+  //     在 YouTube 这类 DOM 巨大的站点上仅克隆就要数秒，主线程卡死。
+  //     放进独立 iframe 后 ownerDocument 里只有 panel 副本，克隆成本大幅下降。
+  //   - 不在主文档里临时挪动/撑开 panel：避免整页重排与闪动，也不再需要遮罩和恢复样式。
+  //   - iframe 保持 offscreen 而非 visibility:hidden：visibility 会继承进克隆文档，导致输出空白。
+  //   - iframe 宽 520 > panel 宽 460：保证 calc(100vw - 40px) 不会把 panel 挤窄。
   async function copyAsImage(panel) {
     const html2canvas = window.html2canvas;
     if (!html2canvas || typeof html2canvas !== 'function') {
       throw new Error('html2canvas 库未加载');
     }
 
-    const body = panel.querySelector('.ai-body');
-    const actions = panel.querySelector('.ai-hd .ai-actions');
-    const actionsRow = panel.querySelector('.ai-actions-row');
-
-    const backup = {
-      panelMaxHeight: panel.style.maxHeight,
-      panelHeight: panel.style.height,
-      panelLeft: panel.style.left,
-      panelTop: panel.style.top,
-      panelRight: panel.style.right,
-      panelBottom: panel.style.bottom,
-      bodyOverflow: body ? body.style.overflow : '',
-      bodyMaxHeight: body ? body.style.maxHeight : '',
-      bodyFlex: body ? body.style.flex : '',
-      bodyHeight: body ? body.style.height : '',
-      actionsDisplay: actions ? actions.style.display : '',
-      actionsRowDisplay: actionsRow ? actionsRow.style.display : '',
-    };
-
-    // 不透明遮罩：截图期间盖住 panel 防止用户看到变形
-    const mask = document.createElement('div');
-    mask.style.cssText = 'position:fixed;inset:0;background:#faf5ea;z-index:1000001;';
-    document.body.appendChild(mask);
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.tabIndex = -1;
+    iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:520px;height:100px;border:0;pointer-events:none;';
+    document.body.appendChild(iframe);
 
     try {
-      // 临时撑开 panel + body，隐藏非内容元素
-      panel.style.maxHeight = 'none';
-      panel.style.height = 'auto';
-      panel.style.left = '0';
-      panel.style.top = '0';
-      panel.style.right = 'auto';
-      panel.style.bottom = 'auto';
+      const idoc = iframe.contentDocument;
+      const iwin = iframe.contentWindow;
+      if (!idoc || !iwin) throw new Error('无法创建离屏渲染容器');
+
+      const style = idoc.createElement('style');
+      style.textContent = STYLE_TEXT + `
+#ai-panel{position:static!important;max-height:none!important;max-width:none!important;height:auto!important;margin:0!important;box-shadow:none!important;animation:none!important;}
+body{margin:0!important;background:#faf5ea!important;}`;
+      idoc.head.appendChild(style);
+
+      const clone = panel.cloneNode(true);
+      clone.classList.add('open');
+      const body = clone.querySelector('.ai-body');
+      const actions = clone.querySelector('.ai-hd .ai-actions');
+      const actionsRow = clone.querySelector('.ai-actions-row');
       if (body) {
         body.style.overflow = 'visible';
         body.style.maxHeight = 'none';
@@ -1421,18 +1410,15 @@
       }
       if (actions) actions.style.display = 'none';
       if (actionsRow) actionsRow.style.display = 'none';
+      idoc.body.appendChild(clone);
 
-      // 等两帧让浏览器完成自然布局
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const w = clone.offsetWidth;
+      const h = clone.offsetHeight;
+      iframe.style.height = (h + 40) + 'px';
 
-      const w = panel.offsetWidth;
-      const h = panel.offsetHeight;
-
-      const canvas = await html2canvas(panel, {
+      const canvas = await html2canvas(clone, {
         scale: 2,
         backgroundColor: '#faf5ea',
-        useCORS: true,
         logging: false,
         width: w,
         height: h,
@@ -1460,21 +1446,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       return 'download';
     } finally {
-      panel.style.maxHeight = backup.panelMaxHeight;
-      panel.style.height = backup.panelHeight;
-      panel.style.left = backup.panelLeft;
-      panel.style.top = backup.panelTop;
-      panel.style.right = backup.panelRight;
-      panel.style.bottom = backup.panelBottom;
-      if (body) {
-        body.style.overflow = backup.bodyOverflow;
-        body.style.maxHeight = backup.bodyMaxHeight;
-        body.style.flex = backup.bodyFlex;
-        body.style.height = backup.bodyHeight;
-      }
-      if (actions) actions.style.display = backup.actionsDisplay;
-      if (actionsRow) actionsRow.style.display = backup.actionsRowDisplay;
-      mask.remove();
+      iframe.remove();
     }
   }
 

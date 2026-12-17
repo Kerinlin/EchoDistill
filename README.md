@@ -6,7 +6,7 @@
 
 > 一个 Tampermonkey 油猴脚本，自动抓取当前页面的评论区，调用任意 OpenAI 兼容 LLM，输出结构化的中文 Markdown 舆情报告，并附带 AI 对抗性审视。
 
-- 版本：`1.9.0`
+- 版本：`1.9.1`
 - 作者：Kerinlin
 - 协议：MIT
 - 单文件油猴脚本：`ai-comment-summarizer.user.js`（运行时通过 CDN 引入 `html2canvas` 用于复制图片）
@@ -121,7 +121,7 @@
 4. 抓取或推理过程中按钮会变为「⏹ 停止总结」，可随时中断。
 5. 点击底部「📋 复制」会弹出居中浮层，提供两种复制方式（上下排列）：
   - **📋 复制为文本**：写入完整 Markdown（含对抗性审视段落及来源标注）到系统剪贴板。
-  - **🖼️ 复制为图片**：将整张 panel 卡片（标题/话题/正文/对抗性审视）通过 `html2canvas` 渲染为 PNG。截图期间会用同色遮罩盖住 panel 防止用户看到变形，渲染完成后写入剪贴板；浏览器不支持图片剪贴板时（如 Firefox）自动改为下载 PNG 文件。
+  - **🖼️ 复制为图片**：将整张 panel 卡片（标题/话题/正文/对抗性审视）通过 `html2canvas` 渲染为 PNG。渲染时在离屏 iframe 中构建仅含 panel 副本的极简文档，避免克隆整个宿主页面导致卡顿，也不会挪动或闪动原 panel；渲染完成后写入剪贴板，浏览器不支持图片剪贴板时（如 Firefox）自动改为下载 PNG 文件。
 
 ---
 
@@ -157,7 +157,7 @@
 - **加载层**：每平台独立 autoLoad 函数（`autoLoadComments` / `autoLoadHNComments` / `autoLoadZHAnswers` / `autoLoadLinuxdoComments` / `autoLoadXHSComments` / `autoLoadBiliComments` / `autoLoadTwitterComments`），全部支持 `token.aborted` 中断。
 - **推理层**：`callAI` 出中立报告，`callAIInsight` 出对抗性审视；均为 OpenAI 兼容 `/v1/chat/completions`，超时 120s。
 - **渲染层**：`md()` 把模型返回的 Markdown 转成受控 HTML，对抗性审视段落用独立主题色（赭红 `#8b3a1f`）区分。
-- **复制层**：`copyAsImage()` 临时把 panel 移到 `(0,0)` 并撑开 `max-height` → `html2canvas` 截图 → `canvas.toBlob` → `navigator.clipboard.write(ClipboardItem)`；不支持图片剪贴板时触发 `<a download>` 降级下载。
+- **复制层**：`copyAsImage()` 在离屏 iframe 中克隆 panel 并注入样式（仅克隆 panel 副本，不克隆宿主页面 DOM）→ `html2canvas` 截图 → `canvas.toBlob` → `navigator.clipboard.write(ClipboardItem)`；不支持图片剪贴板时触发 `<a download>` 降级下载。
 
 ---
 
