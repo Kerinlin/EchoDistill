@@ -6,7 +6,7 @@
 
 > 一个 Tampermonkey 油猴脚本，自动抓取当前页面的评论区，调用任意 OpenAI 兼容 LLM，输出结构化的中文 Markdown 舆情报告，并附带 AI 对抗性审视。
 
-- 版本：`1.8.1`
+- 版本：`1.9.0`
 - 作者：Kerinlin
 - 协议：MIT
 - 单文件油猴脚本：`ai-comment-summarizer.user.js`（运行时通过 CDN 引入 `html2canvas` 用于复制图片）
@@ -21,7 +21,7 @@
   - **对抗性审视（独立段落）**：AI 主动站到反方位置——质疑高赞、指出盲点、给出押注式判断与信心程度（高/中/低），失败自动重试一次。
 - **智能分页与加载**：自动滚动加载、Shadow DOM 遍历、「查看更多」按钮自动点击；针对 Hacker News 用 `GM_xmlhttpRequest` 拉取分页 HTML 后合并 DOM；针对 linux.do 走 `/t/{id}.json` 全量拉取并按 `reply_to_post_number` 计算回复深度。
 - **可中断**：抓取/推理任意阶段点击「停止总结」即时终止，请求通过 `AbortSignal` 一路下传。
-- **高度可配置**：自定义 API Key、Endpoint、模型、最大评论数、最小点赞过滤、System Prompt 全部可改，支持重置默认 Prompt。
+- **高度可配置**：自定义 API Key、Endpoint、模型、思考强度（`reasoning_effort`）、最大评论数、最小点赞过滤、System Prompt 全部可改，支持重置默认 Prompt。
 - **双复制模式**：点击「📋 复制」弹出居中浮层，可选「📋 复制为文本」或「🖼️ 复制为图片」——图片基于 `html2canvas` 将整张 panel 卡片（标题/话题/正文/对抗性审视）渲染为 PNG，写入系统剪贴板；浏览器不支持 `ClipboardItem` 时（如 Firefox）自动降级为下载 PNG 文件。
 - **模型列表自动补全**：在设置面板输入框 focus 时自动请求 `{endpoint}/v1/models` 拉取模型列表，按输入实时过滤；获取失败可手动输入。
 - **零依赖渲染**：内置轻量 Markdown 渲染器（标题/列表/引用/代码块/链接/删除线/加粗斜体），不引入任何外部 UI 库。
@@ -88,6 +88,7 @@
   - **API Key**：你的 LLM 服务密钥。
   - **API Endpoint**：OpenAI 兼容接口基址，**不含** `/v1` **路径**，例如 `http://localhost:8317` 或 `https://api.openai.com`。
   - **模型**：focus 后会自动拉取下拉候选，也可手动输入。
+  - **思考强度**：可选 `none / minimal / low / medium / high / xhigh / max`，默认「不传」沿用模型或网关默认；请求以 `reasoning_effort` 字段发送，兼容 sub2api 等网关的思考强度映射与透传。设置思考强度时不再发送 `temperature`。
   - **最大评论数** / **最小点赞数过滤**：按需调整。
   - **自定义 Prompt**：默认 Prompt 已含完整输出格式约束，如需改造可在此编辑或点击「重置 Prompt」。
 4. 保存。
@@ -101,6 +102,7 @@
   model: 'MiniMax-M3',
   maxComments: 500,
   minLikes: 0,
+  reasoningEffort: '',
   customPrompt: DEFAULT_PROMPT
 }
 ```

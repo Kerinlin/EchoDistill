@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI 评论总结助手
 // @namespace    http://tampermonkey.net/
-// @version      1.8.1
+// @version      1.9.0
 // @description  自动抓取当前页面的评论并使用 AI 进行总结（Markdown + 主题摘要 + AI 独立洞察）
 // @author       Kerinlin
 // @match        *://*.youtube.com/*
@@ -100,6 +100,10 @@
 3. 不要客气、不要自我消解、不要"以上仅供参考"。
 4. 判断方向不预设——证据支持主流就认同，证据不支持就反对，不允许为了对抗而对抗。`;
 
+  // 思考强度（reasoning_effort）合法值：空字符串表示不传，沿用模型/网关默认。
+  // sub2api 等网关会按分组配置映射或透传该字段。
+  const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
   // 默认配置：首次安装时的回退值，apiKey/apiEndpoint 为本地代理默认值。
   const DEFAULT_CONFIG = {
     apiKey: 'sk-sOisCHwyDG3GIhUvL',
@@ -107,6 +111,7 @@
     model: 'MiniMax-M3',
     maxComments: 500,
     minLikes: 0,
+    reasoningEffort: '',
     customPrompt: DEFAULT_PROMPT
   };
 
@@ -258,8 +263,9 @@
 #ai-settings.open{display:block}
 #ai-settings h3{margin-top:0;color:#1B365D;border-bottom:1px solid #e0d5c0;padding-bottom:8px;font-size:16px}
 #ai-settings label{display:block;margin:12px 0 5px;font-size:13px;color:#5a5248;font-style:italic}
-#ai-settings input,#ai-settings textarea{width:100%;padding:9px 11px;background:#fffdf7;color:#2a2520;border:1px solid #e0d5c0;border-radius:3px;font-size:13px;box-sizing:border-box;font-family:inherit;transition:border-color .15s,box-shadow .15s}
-#ai-settings input:focus,#ai-settings textarea:focus{outline:none;border-color:#1B365D;box-shadow:0 0 0 2px rgba(27,54,93,.12)}
+#ai-settings input,#ai-settings select,#ai-settings textarea{width:100%;padding:9px 11px;background:#fffdf7;color:#2a2520;border:1px solid #e0d5c0;border-radius:3px;font-size:13px;box-sizing:border-box;font-family:inherit;transition:border-color .15s,box-shadow .15s}
+#ai-settings input:focus,#ai-settings select:focus,#ai-settings textarea:focus{outline:none;border-color:#1B365D;box-shadow:0 0 0 2px rgba(27,54,93,.12)}
+#ai-settings select{cursor:pointer}
 #ai-settings textarea{min-height:200px;resize:vertical;font-family:ui-monospace,Menlo,monospace;line-height:1.6}
 #ai-settings .ai-row{display:flex;gap:12px}
 #ai-settings .ai-row>div{flex:1}
@@ -1112,6 +1118,19 @@
     if (!config.apiKey) return Promise.reject(new Error('请先在设置中填入 API Key'));
     return new Promise((resolve, reject) => {
       if (token && token.aborted) { reject(abortErr()); return; }
+      const payload = {
+        model: config.model,
+        messages: [
+          { role: 'system', content: systemMsg },
+          { role: 'user', content: userMsg }
+        ]
+      };
+      if (REASONING_EFFORTS.includes(config.reasoningEffort)) {
+        payload.reasoning_effort = config.reasoningEffort;
+        // 推理模型（o 系列 / GPT-5 等）通常不接受自定义 temperature，交给服务端默认
+      } else {
+        payload.temperature = 0.5;
+      }
       const xhr = GM_xmlhttpRequest({
         method: 'POST',
         url: config.apiEndpoint.replace(/\/+$/, '') + '/v1/chat/completions',
@@ -1119,14 +1138,7 @@
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ' + config.apiKey
         },
-        data: JSON.stringify({
-          model: config.model,
-          messages: [
-            { role: 'system', content: systemMsg },
-            { role: 'user', content: userMsg }
-          ],
-          temperature: 0.5
-        }),
+        data: JSON.stringify(payload),
         timeout: 120000,
         onload: (res) => {
           if (token && token.aborted) { reject(abortErr()); return; }
@@ -1239,7 +1251,20 @@
 <div><label>模型</label><input type="text" data-k="model"></div>
 <div><label>最大评论数</label><input type="number" data-k="maxComments" min="10" max="1000"></div>
 </div>
-<label>最小点赞数（过滤）</label><input type="number" data-k="minLikes" min="0">
+<div class="ai-row">
+<div><label>思考强度</label>
+<select data-k="reasoningEffort">
+<option value="">默认（不传）</option>
+<option value="none">none（关闭思考）</option>
+<option value="minimal">minimal</option>
+<option value="low">low</option>
+<option value="medium">medium</option>
+<option value="high">high</option>
+<option value="xhigh">xhigh</option>
+<option value="max">max</option>
+</select></div>
+<div><label>最小点赞数（过滤）</label><input type="number" data-k="minLikes" min="0"></div>
+</div>
 <label>自定义 Prompt</label><textarea data-k="customPrompt"></textarea>
 <div class="ai-footer">
 <button class="ai-reset" data-act="reset">重置 Prompt</button>
